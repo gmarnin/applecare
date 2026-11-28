@@ -1,4 +1,3 @@
-icon: fa-medkit
 client_tabs:
     applecare:
         view: applecare_tab
