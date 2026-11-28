@@ -50,7 +50,7 @@
     },
     "title": "AppleCare",
     "widget_title": "AppleCare",
-    "widget_tooltip": "Shows count of devices with AppleCare coverage. Green indicates devices with active coverage, yellow indicates devices with coverage expiring soon, red indicates devices with expired coverage.",
+    "widget_tooltip": "Coverage counts: green active, yellow expiring soon, red expired.",
     "total_devices": "Total Devices",
     "active": "Active",
     "active_tooltip": "Devices with active AppleCare coverage",
@@ -68,6 +68,8 @@
     "inactive_title": "Devices with Expired AppleCare",
     "inactive_description": "Devices with no active AppleCare coverage (all plans expired or inactive).",
     "sync_now": "Sync Now",
+    "sync_cooldown": "Wait {{seconds}}s before another AppleCare sync for this Mac.",
+    "sync_now_warning": "Calls Apple Business Manager for this Mac. Wait 60 seconds between syncs.",
     "widget": {
         "status_title": "Status",
         "paymentType_title": "Payment Type",
@@ -82,6 +84,6 @@
         "reseller_title": "Reseller",
         "enrolled_in_dep_title": "Enrolled via DEP/ADE",
         "mdm_server_title": "MDM Servers",
-        "mdm_server_tooltip": "Shows MDM servers assigned to devices. Each entry displays the server name and count of devices assigned to that server."
+        "mdm_server_tooltip": "MDM servers assigned to devices, with device counts."
     }
 }

@@ -1,5 +1,5 @@
 <div class="col-lg-4">
-    <h4><i class="fa fa-medkit"></i> <span data-i18n="applecare.title"></span></h4>
+    <h4><i class="fa fa-medkit"></i> <span data-i18n="applecare.title"></span><a data-toggle="tab" title="AppleCare" class="btn btn-xs pull-right" href="#applecare" aria-expanded="false"><i class="fa fa-arrow-right"></i></a></h4>
     <table id="applecare_status-data" class="table"></table>
 </div>
 
@@ -7,7 +7,27 @@
 <script>
 $(document).on('appReady', function () {
 
-    $.getJSON(appUrl + '/module/applecare/get_data/' + serialNumber, function (data) {
+    window.getAppleCareDetailData = window.getAppleCareDetailData || function(force) {
+        if (force) {
+            window.mrAppleCareDetailData = null;
+            window.mrAppleCareDetailPromise = null;
+        }
+        if (window.mrAppleCareDetailData !== undefined && window.mrAppleCareDetailData !== null && !force) {
+            return $.Deferred().resolve(window.mrAppleCareDetailData).promise();
+        }
+        if (!window.mrAppleCareDetailPromise) {
+            window.mrAppleCareDetailPromise = $.getJSON(appUrl + '/module/applecare/get_data/' + serialNumber)
+                .done(function(data) {
+                    window.mrAppleCareDetailData = data;
+                })
+                .fail(function() {
+                    window.mrAppleCareDetailPromise = null;
+                });
+        }
+        return window.mrAppleCareDetailPromise;
+    };
+
+    window.getAppleCareDetailData().done(function (data) {
 
         var table = $('#applecare_status-data');
         table.empty();
@@ -31,8 +51,7 @@ $(document).on('appReady', function () {
             { label: i18n.t('applecare.column.status'), value: data.status, type: 'status' },
             { label: i18n.t('applecare.column.description'), value: data.description },
             { label: i18n.t('applecare.column.endDateTime'), value: data.endDateTime, type: 'date' },
-            { label: i18n.t('applecare.column.isRenewable'), value: data.isRenewable, type: 'isRenewable' },
-            { label: i18n.t('applecare.column.isCanceled'), value: data.isCanceled, type: 'isCanceled' }
+            { label: i18n.t('applecare.column.isRenewable'), value: data.isRenewable, type: 'isRenewable' }
         ];
 
         var tbody = $('<tbody>');
@@ -116,16 +135,6 @@ $(document).on('appReady', function () {
                         td.html('<span class="label label-info">' + displayText + '</span>');
                     } else {
                         td.html('<span class="label label-warning">' + displayText + '</span>');
-                    }
-                }
-                // Format isCanceled: Yes = red, No = green
-                else if (row.type === 'isCanceled') {
-                    var isYes = (row.value == '1' || row.value == 'true' || row.value === true || String(row.value).toLowerCase() === 'true');
-                    var displayText = isYes ? i18n.t('Yes') : i18n.t('No');
-                    if (isYes) {
-                        td.html('<span class="label label-danger">' + displayText + '</span>');
-                    } else {
-                        td.html('<span class="label label-success">' + displayText + '</span>');
                     }
                 }
                 else {

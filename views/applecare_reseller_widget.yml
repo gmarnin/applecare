@@ -2,9 +2,10 @@ type: scrollbox
 widget_id: applecare-reseller-widget
 api_url: /module/applecare/get_binary_widget/purchase_source_name
 i18n_title: applecare.widget.reseller_title
-i18n_tooltip: "Shows reseller names across all devices. Reseller names are translated from purchase_source_id using the reseller configuration file."
+i18n_tooltip: "Reseller name from purchase_source_id via reseller config."
 icon: fa-shopping-cart
 listing_link: /show/listing/applecare/applecare
+search_prefix: "is_primary=1&reseller="
 search_key: label
 badge: count
 i18n_empty_result: no_data
