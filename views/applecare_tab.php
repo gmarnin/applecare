@@ -1,8 +1,8 @@
 <div id="applecare-tab"></div>
-<h2><i class="fa fa-medkit"></i> <span data-i18n="applecare.title"></span></h2>
+<h2><span data-i18n="applecare.title"></span></h2>
 
 <div style="margin-bottom: 15px;">
-    <button id="applecare-sync-btn" class="btn btn-default btn-sm">
+    <button id="applecare-sync-btn" class="btn btn-default btn-sm" data-toggle="tooltip" data-placement="top" data-i18n="[title]applecare.sync_now_warning" title="Calls Apple Business Manager for this Mac. Wait 60 seconds between syncs.">
         <i class="fa fa-refresh"></i> <span data-i18n="applecare.sync_now">Sync Now</span>
     </button>
     <span id="applecare_last_fetched" style="color: #bbb; margin-left: 10px; font-size: 10px;"></span>
@@ -22,6 +22,11 @@
 
 <script>
 $(document).on('appReady', function(){
+    var $applecareCnt = $('#applecare-cnt');
+    var escapeHtml = function(value) {
+        return $('<div>').text(value == null ? '' : String(value)).html();
+    };
+
     // Helper function to parse date with multiple fallback formats
     var parseDate = function(dateValue) {
         if (!dateValue) return null;
@@ -55,7 +60,7 @@ $(document).on('appReady', function(){
             moment.locale(i18n.lng());
         }
         
-        return '<span title="' + parsedDate.format('llll') + '">' + parsedDate.format('ll') + '</span>';
+        return '<span title="' + escapeHtml(parsedDate.format('llll')) + '">' + escapeHtml(parsedDate.format('ll')) + '</span>';
     };
     
     // Function to format MAC address as xx:xx:xx:xx:xx:xx
@@ -74,15 +79,85 @@ $(document).on('appReady', function(){
         var labelClass = isYes ? yesClass : noClass;
         return '<span class="label ' + labelClass + '">' + displayText + '</span>';
     };
+
+    var setAppleCareBadge = function(data) {
+        var text = '';
+        var badgeClass = '';
+
+        if (data) {
+            // ABM presence should come from AxM device assignment data, not DEP enrollment.
+            // A device can exist in ABM while still showing enrolled_in_dep = No.
+            var assignmentStatus = data.device_assignment_status ? String(data.device_assignment_status).toUpperCase() : '';
+            var isInAbm = (assignmentStatus === 'ASSIGNED' || assignmentStatus === 'UNASSIGNED');
+            if (!isInAbm && !assignmentStatus) {
+                // Fallback for older/incomplete records where assignment status is missing.
+                isInAbm = (data.enrolled_in_dep == '1' || data.enrolled_in_dep == 'true' || data.enrolled_in_dep === true || String(data.enrolled_in_dep).toLowerCase() === 'true');
+            }
+            var statusUpper = data.status ? String(data.status).toUpperCase() : '';
+            var hasValidWarranty = (statusUpper === 'ACTIVE');
+
+            var parsedEnd = parseDate(data.endDateTime);
+            if (parsedEnd) {
+                var daysUntil = parsedEnd.startOf('day').diff(moment().startOf('day'), 'days');
+                if (daysUntil < 0) {
+                    hasValidWarranty = false;
+                }
+            }
+
+            if (!isInAbm) {
+                text = i18n.t('no');
+                badgeClass = 'alert-danger';
+            } else if (hasValidWarranty) {
+                text = 'OK';
+                badgeClass = 'alert-success';
+            } else {
+                text = i18n.t('applecare.expired') || 'Expired';
+                badgeClass = 'alert-warning';
+            }
+        }
+
+        $applecareCnt
+            .text(text)
+            .removeClass('alert-success alert-warning alert-danger alert-info')
+            .addClass(badgeClass)
+            .removeAttr('data-mr-badge-pending')
+            .attr('data-mr-badge-from-tab', '1')
+            .css('display', text ? '' : 'none');
+        if (!text) {
+            $applecareCnt.empty().hide();
+        }
+    };
     
-    var loadAppleCareData = function() {
-        $.getJSON(appUrl + '/module/applecare/get_data/' + serialNumber)
+    window.getAppleCareDetailData = window.getAppleCareDetailData || function(force) {
+        if (force) {
+            window.mrAppleCareDetailData = null;
+            window.mrAppleCareDetailPromise = null;
+        }
+        if (window.mrAppleCareDetailData !== undefined && window.mrAppleCareDetailData !== null && !force) {
+            return $.Deferred().resolve(window.mrAppleCareDetailData).promise();
+        }
+        if (!window.mrAppleCareDetailPromise) {
+            window.mrAppleCareDetailPromise = $.getJSON(appUrl + '/module/applecare/get_data/' + serialNumber)
+                .done(function(data) {
+                    window.mrAppleCareDetailData = data;
+                })
+                .fail(function() {
+                    window.mrAppleCareDetailPromise = null;
+                });
+        }
+        return window.mrAppleCareDetailPromise;
+    };
+
+    var loadAppleCareData = function(force) {
+        window.getAppleCareDetailData(force)
             .done(function(data){
+                setAppleCareBadge(data);
+
                 // Update last fetched timestamp in header (similar to jamf and mosyle)
                 if (data && data.last_fetched !== null && data.last_fetched !== undefined) {
                     var lastFetched = parseDate(data.last_fetched);
                     if (lastFetched) {
-                        $('#applecare_last_fetched').html(i18n.t('applecare.column.last_fetched') + ': ' + lastFetched.fromNow());
+                        $('#applecare_last_fetched').text(i18n.t('applecare.column.last_fetched') + ': ' + lastFetched.fromNow());
                     }
                 }
                 // Separate device info fields from AppleCare fields
@@ -104,9 +179,9 @@ $(document).on('appReady', function(){
                     if (key === 'activation_lock_status') {
                         var statusUpper = String(data[key]).toUpperCase();
                         if (statusUpper === 'ENABLED' || statusUpper === 'ACTIVE' || statusUpper === 'TRUE') {
-                            td.html('<span class="label label-danger">' + data[key] + '</span>');
+                            td.html('<span class="label label-danger">' + escapeHtml(data[key]) + '</span>');
                         } else if (statusUpper === 'DISABLED' || statusUpper === 'INACTIVE' || statusUpper === 'FALSE') {
-                            td.html('<span class="label label-success">' + data[key] + '</span>');
+                            td.html('<span class="label label-success">' + escapeHtml(data[key]) + '</span>');
                         } else {
                             td.text(data[key]);
                         }
@@ -124,11 +199,11 @@ $(document).on('appReady', function(){
                             var statusUpper = String(data[key]).toUpperCase();
                             var statusDisplay = data[key].charAt(0).toUpperCase() + data[key].slice(1).toLowerCase();
                             if (statusUpper === 'ASSIGNED') {
-                                td.html('<span class="label label-success">' + statusDisplay + '</span>');
+                                td.html('<span class="label label-success">' + escapeHtml(statusDisplay) + '</span>');
                             } else if (statusUpper === 'UNASSIGNED') {
-                                td.html('<span class="label label-warning">' + statusDisplay + '</span>');
+                                td.html('<span class="label label-warning">' + escapeHtml(statusDisplay) + '</span>');
                             } else if (statusUpper === 'RELEASED') {
-                                td.html('<span class="label label-danger">' + statusDisplay + '</span>');
+                                td.html('<span class="label label-danger">' + escapeHtml(statusDisplay) + '</span>');
                             } else {
                                 // Handle other statuses - if we have released_from_org_date, show Released
                                 if (data['released_from_org_date']) {
@@ -161,7 +236,7 @@ $(document).on('appReady', function(){
                         var resellerId = data['purchase_source_id_display'] || data['purchase_source_id'];
                         if (resellerName && resellerId && resellerName !== resellerId) {
                             // Show name with ID in faded brackets
-                            td.html(resellerName + ' <span class="text-muted">(' + resellerId + ')</span>');
+                            td.html(escapeHtml(resellerName) + ' <span class="text-muted">(' + escapeHtml(resellerId) + ')</span>');
                         } else if (resellerName) {
                             td.text(resellerName);
                         } else {
@@ -208,9 +283,9 @@ $(document).on('appReady', function(){
                     else if (key === 'mdm_enrollment_status') {
                         var statusUpper = String(data[key]).toUpperCase();
                         if (statusUpper === 'ENROLLED' || statusUpper === 'YES') {
-                            td.html('<span class="label label-success">' + data[key] + '</span>');
+                            td.html('<span class="label label-success">' + escapeHtml(data[key]) + '</span>');
                         } else if (statusUpper === 'NOT_ENROLLED' || statusUpper === 'NO') {
-                            td.html('<span class="label label-warning">' + data[key] + '</span>');
+                            td.html('<span class="label label-warning">' + escapeHtml(data[key]) + '</span>');
                         } else {
                             td.text(data[key]);
                         }
@@ -278,14 +353,18 @@ $(document).on('appReady', function(){
                             }
                             var statusHtml = '<span class="label ' + labelClass + '"';
                             if (tooltipText) {
-                                statusHtml += ' title="' + tooltipText + '" data-toggle="tooltip"';
+                                statusHtml += ' title="' + escapeHtml(tooltipText) + '" data-toggle="tooltip"';
                             }
-                            statusHtml += '>' + statusDisplay + '</span>';
+                            statusHtml += '>' + escapeHtml(statusDisplay) + '</span>';
                             td.html(statusHtml);
                             
                             // Initialize tooltip if present
                             if (tooltipText) {
-                                td.find('[data-toggle="tooltip"]').tooltip();
+                                td.find('[data-toggle="tooltip"]').tooltip({
+                                    placement: 'top',
+                                    container: 'body',
+                                    trigger: 'hover'
+                                });
                             }
                         } else if (statusUpper === 'INACTIVE') {
                             td.html('<span class="label label-danger">' + i18n.t('applecare.inactive') + '</span>');
@@ -341,6 +420,15 @@ $(document).on('appReady', function(){
             }
             })
             .fail(function(xhr, textStatus, errorThrown) {
+                // Fail ≠ no coverage: show ? so transient errors don't wipe a good prefetch.
+                $applecareCnt
+                    .text('?')
+                    .removeClass('alert-success alert-warning alert-danger alert-info')
+                    .addClass('alert-warning')
+                    .removeAttr('data-mr-badge-pending data-mr-badge-from-tab')
+                    
+                    .css('display', '');
+
                 // Handle errors gracefully
                 var errorMsg = i18n.t('error_loading_data') || 'Error loading AppleCare data';
                 if (xhr.status === 404) {
@@ -353,61 +441,100 @@ $(document).on('appReady', function(){
                 
                 // Show error in both tables
                 $('#device-info-table tbody').html(
-                    '<tr><td colspan="2" class="text-danger">' + errorMsg + '</td></tr>'
+                    '<tr><td colspan="2" class="text-danger">' + escapeHtml(errorMsg) + '</td></tr>'
                 );
                 $('#applecare-tab-table tbody').html(
-                    '<tr><td colspan="2" class="text-danger">' + errorMsg + '</td></tr>'
+                    '<tr><td colspan="2" class="text-danger">' + escapeHtml(errorMsg) + '</td></tr>'
                 );
             });
     };
 
     // Load initial data
     loadAppleCareData();
+    $('#applecare-sync-btn').tooltip({
+        placement: 'top',
+        container: 'body'
+    });
+
+
+    function applecareSyncCooldownMessage(seconds) {
+        var secs = Math.max(1, parseInt(seconds, 10) || 60);
+        var msg = i18n.t('applecare.sync_cooldown', { seconds: secs });
+        if (!msg || msg === 'applecare.sync_cooldown') {
+            msg = 'Wait ' + secs + 's before another AppleCare sync for this Mac.';
+        }
+        return msg;
+    }
+
+    function applecareArmSyncCooldown($btn, seconds) {
+        var secs = Math.max(0, parseInt(seconds, 10) || 0);
+        $btn.find('i').removeClass('fa-spin');
+        if (secs <= 0) {
+            $btn.prop('disabled', false);
+            return;
+        }
+        $btn.prop('disabled', true);
+        window.clearTimeout(window._applecareSyncCooldownTimer);
+        window._applecareSyncCooldownTimer = window.setTimeout(function() {
+            $btn.prop('disabled', false);
+        }, secs * 1000);
+    }
 
     // Handle sync button click
     $('#applecare-sync-btn').on('click', function() {
         var $btn = $(this);
         var $message = $('#applecare-sync-message');
+        if ($btn.prop('disabled')) {
+            return;
+        }
 
         // Disable button and show loading state
         $btn.prop('disabled', true);
         $btn.find('i').addClass('fa-spin');
-        $message.removeClass('alert-success alert-danger').addClass('alert alert-info').html('<i class="fa fa-spinner fa-spin"></i> Syncing AppleCare data for ' + serialNumber + '...').show();
-        
+        $message.removeClass('alert-success alert-warning alert-danger').addClass('alert alert-info').html('<i class="fa fa-spinner fa-spin"></i> Syncing AppleCare data for ' + escapeHtml(serialNumber) + '...').show();
+
+        function applecareSyncFailClass(msg) {
+            // Device missing from AxM is expected for some Macs — warn, don't treat as hard error.
+            return /HTTP\s*404|not found in Apple/i.test(String(msg || '')) ? 'alert-warning' : 'alert-danger';
+        }
+
         $.ajax({
             url: appUrl + '/module/applecare/sync_serial/' + serialNumber,
-            type: 'GET',
+            type: 'POST',
             dataType: 'json',
             success: function(response) {
-                $btn.prop('disabled', false);
-                $btn.find('i').removeClass('fa-spin');
-
+                var wait = response.retry_after || response.cooldown_seconds || 0;
                 if (response.success) {
-                    $message.removeClass('alert-info').addClass('alert-success').html('<i class="fa fa-check"></i> ' + (response.message || 'Sync completed successfully'));
-
-                    // Reload the data
+                    $message.removeClass('alert-info alert-warning alert-danger').addClass('alert-success').html('<i class="fa fa-check"></i> ' + escapeHtml(response.message || 'Sync completed successfully'));
                     setTimeout(function() {
-                        loadAppleCareData();
+                        loadAppleCareData(true);
                         $message.fadeOut();
                     }, 1000);
+                    applecareArmSyncCooldown($btn, wait || 60);
                 } else {
-                    $message.removeClass('alert-info').addClass('alert-danger').html('<i class="fa fa-exclamation-triangle"></i> ' + (response.message || 'Sync failed'));
+                    var failMsg = wait
+                        ? applecareSyncCooldownMessage(wait)
+                        : (response.message || 'Sync failed');
+                    $message.removeClass('alert-info alert-success alert-warning alert-danger').addClass(applecareSyncFailClass(failMsg)).html('<i class="fa fa-exclamation-triangle"></i> ' + escapeHtml(failMsg));
+                    applecareArmSyncCooldown($btn, wait || 0);
                 }
             },
             error: function(xhr) {
-                $btn.prop('disabled', false);
-                $btn.find('i').removeClass('fa-spin');
-
-                var errorMsg = 'Sync failed';
-                if (xhr.responseJSON && xhr.responseJSON.message) {
-                    errorMsg = xhr.responseJSON.message;
+                var json = xhr && xhr.responseJSON ? xhr.responseJSON : null;
+                var wait = json && (json.retry_after || json.cooldown_seconds);
+                var errorMsg;
+                if (wait) {
+                    errorMsg = applecareSyncCooldownMessage(wait);
+                } else if (json && json.message) {
+                    errorMsg = json.message;
                 } else if (xhr.status === 0) {
                     errorMsg = 'Network error - please check your connection';
                 } else {
                     errorMsg = 'Sync failed: HTTP ' + xhr.status;
                 }
 
-                $message.removeClass('alert-info').addClass('alert-danger').html('<i class="fa fa-exclamation-triangle"></i> ' + errorMsg);
+                $message.removeClass('alert-info alert-success alert-warning alert-danger').addClass(applecareSyncFailClass(errorMsg)).html('<i class="fa fa-exclamation-triangle"></i> ' + escapeHtml(errorMsg));
+                applecareArmSyncCooldown($btn, wait || 0);
             }
         });
     });
