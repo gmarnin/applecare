@@ -484,68 +484,80 @@ class Applecare_controller extends Module_controller
 
         // Handle device_assignment_status specially - need to check released_from_org_date too
         if ($column === 'device_assignment_status') {
-            // Get one value per device (using MAX to handle cases where device has multiple records)
-            // Then count devices by their device_assignment_status
-            // This ensures we count each device only once, even if it has multiple coverage records
-            // If device_assignment_status is NULL or 'DEVICE_ASSIGNMENT_UNKNOWN' and released_from_org_date is set, infer 'RELEASED'
-            // Use Eloquent with selectRaw for CASE statement and aggregation
-            $results = Applecare_model::selectRaw("
-                        CASE 
-                            WHEN MAX(applecare.released_from_org_date) IS NOT NULL 
-                                 AND (MAX(applecare.device_assignment_status) IS NULL 
-                                      OR MAX(applecare.device_assignment_status) = 'DEVICE_ASSIGNMENT_UNKNOWN') 
-                            THEN 'RELEASED'
-                            WHEN MAX(applecare.device_assignment_status) IS NOT NULL 
-                            THEN MAX(applecare.device_assignment_status)
-                            ELSE 'UNKNOWN'
-                        END AS status,
-                        COUNT(DISTINCT applecare.serial_number) AS count
-                    ")
-                    // Keep widget counts aligned with click-through filters and tab data,
-                    // both of which use the primary AppleCare row per device.
+            try {
+                // is_primary=1 is one row per device; aggregate status counts in SQL.
+                // Empty / NULL / DEVICE_ASSIGNMENT_UNKNOWN + released date => RELEASED.
+                // Derive status in a subquery, then GROUP BY that column — portable under
+                // MariaDB/MySQL ONLY_FULL_GROUP_BY and SQLite (no GROUP BY of CASE expr).
+                $statusExpr = "UPPER(CASE
+                    WHEN applecare.released_from_org_date IS NOT NULL
+                         AND (applecare.device_assignment_status IS NULL
+                              OR applecare.device_assignment_status = ''
+                              OR UPPER(applecare.device_assignment_status) = 'DEVICE_ASSIGNMENT_UNKNOWN')
+                    THEN 'RELEASED'
+                    WHEN applecare.device_assignment_status IS NOT NULL
+                         AND applecare.device_assignment_status != ''
+                    THEN applecare.device_assignment_status
+                    ELSE 'UNKNOWN'
+                END)";
+
+                $inner = Applecare_model::selectRaw($statusExpr . ' AS status')
+                    ->selectRaw('applecare.serial_number AS serial_number')
                     ->where('applecare.is_primary', 1)
-                    ->filter()
-                    ->groupBy('applecare.serial_number')
+                    ->filter();
+
+                $results = Applecare_model::getConnectionResolver()
+                    ->connection()
+                    ->query()
+                    ->fromSub($inner, 'applecare_assignment')
+                    ->select('status')
+                    ->selectRaw('COUNT(DISTINCT serial_number) AS count')
+                    ->groupBy('status')
                     ->get();
 
-            // Now aggregate by status
-            $temp_results = [];
-            foreach ($results as $obj) {
-                $status = strtoupper($obj->status);
-                if (!isset($temp_results[$status])) {
-                    $temp_results[$status] = 0;
-                }
-                $temp_results[$status] += (int)$obj->count;
-            }
-
-            // Convert to expected format with title case labels
-            // Map status values to display labels
-            $status_labels = [
-                'ASSIGNED' => 'Assigned',
-                'UNASSIGNED' => 'Unassigned',
-                'RELEASED' => 'Released',
-                'DEVICE_ASSIGNMENT_UNKNOWN' => 'Unknown'
-            ];
-
-            $out = [];
-            foreach ($temp_results as $status => $count) {
-                if ($status === 'UNKNOWN') {
-                    continue;
-                }
-                $label = isset($status_labels[$status]) ? $status_labels[$status] : ucfirst(strtolower($status));
-                $out[] = [
-                    'label' => $label,
-                    'count' => $count
+                $status_labels = [
+                    'ASSIGNED' => 'Assigned',
+                    'UNASSIGNED' => 'Unassigned',
+                    'RELEASED' => 'Released',
+                    'DEVICE_ASSIGNMENT_UNKNOWN' => 'Unknown',
+                    'UNKNOWN' => 'Unknown',
                 ];
-            }
-            
-            // Sort by count descending
-            usort($out, function($a, $b) {
-                return $b['count'] - $a['count'];
-            });
 
-            jsonView($out);
-            return;
+                // Merge statuses that share a display label (UNKNOWN + DEVICE_ASSIGNMENT_UNKNOWN).
+                $counts_by_label = [];
+                foreach ($results as $obj) {
+                    $status = strtoupper(trim((string) $obj->status));
+                    if ($status === '') {
+                        continue;
+                    }
+                    $label = isset($status_labels[$status])
+                        ? $status_labels[$status]
+                        : ucfirst(strtolower($status));
+                    if (! isset($counts_by_label[$label])) {
+                        $counts_by_label[$label] = 0;
+                    }
+                    $counts_by_label[$label] += (int) $obj->count;
+                }
+
+                $out = [];
+                foreach ($counts_by_label as $label => $count) {
+                    $out[] = [
+                        'label' => $label,
+                        'count' => $count,
+                    ];
+                }
+
+                usort($out, function ($a, $b) {
+                    return $b['count'] - $a['count'];
+                });
+
+                jsonView($out);
+                return;
+            } catch (\Exception $e) {
+                error_log('AppleCare get_binary_widget error for device_assignment_status: ' . $e->getMessage());
+                jsonView(['error' => 'Failed to retrieve device assignment data']);
+                return;
+            }
         }
 
         // Handle enrolled_in_dep from mdm_status table
