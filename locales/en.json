@@ -46,7 +46,23 @@
         "title": "AppleCare"
     },
     "admin": {
-        "title": "Update AppleCare Data"
+        "title": "Update AppleCare Data",
+        "assertions_title": "AxM Client Assertions",
+        "assertions_help": "Env names and JWT expiry dates only — tokens are not shown.",
+        "assertion_name": "Name",
+        "assertion_issued": "Issued",
+        "assertion_expires": "Expires",
+        "assertion_status": "Status",
+        "assertion_ok": "OK",
+        "assertion_soon": "Renew soon",
+        "assertion_expired": "Expired",
+        "assertion_invalid": "Invalid",
+        "notice_soon_one": "1 AxM client assertion expires soon.",
+        "notice_soon_other": "__count__ AxM client assertions expire soon.",
+        "notice_expired_one": "1 AxM client assertion has expired.",
+        "notice_expired_other": "__count__ AxM client assertions have expired.",
+        "notice_mixed": "__expired__ AxM client assertions have expired; __soon__ expire soon.",
+        "notice_action": "Update AppleCare Data"
     },
     "title": "AppleCare",
     "widget_title": "AppleCare",
@@ -85,5 +101,8 @@
         "enrolled_in_dep_title": "Enrolled via DEP/ADE",
         "mdm_server_title": "MDM Servers",
         "mdm_server_tooltip": "MDM servers assigned to devices, with device counts."
+    },
+    "system_status": {
+        "title": "System Status"
     }
 }

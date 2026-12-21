@@ -130,12 +130,9 @@
         // Rate Limit
         statusRows += '<tr><th>Rate Limit</th><td>' + escapeHtml(data.rate_limit) + ' requests/minute (' + devicesPerMinute.toFixed(1) + ' devices/min in ABM)</td></tr>';
         
-        // Show API URL if configured (masked for security)
+        // API URL is already host-masked by get_admin_data (do not expect a raw host here).
         if (data.default_api_url) {
-            var maskedUrl = data.default_api_url.replace(/https?:\/\/([^\/]+)/, function(match, domain) {
-                return match.replace(domain, '***');
-            });
-            statusRows += '<tr><th>API URL</th><td><code>' + escapeHtml(maskedUrl) + '</code></td></tr>';
+            statusRows += '<tr><th>API URL</th><td><code>' + escapeHtml(data.default_api_url) + '</code></td></tr>';
         }
         
         // Reseller Config File Status
@@ -171,6 +168,48 @@
         }
         
         statusRows += '</tbody></table>';
+
+        // AxM client assertions: org/default name + expiry only (JWT never sent to the browser).
+        if (data.client_assertions && data.client_assertions.length) {
+            statusRows += '<h4 style="margin-top:18px;">'
+                + escapeHtml(statusWord('applecare.admin.assertions_title', 'AxM Client Assertions'))
+                + '</h4>';
+            statusRows += '<p class="help-block" style="margin-top:0;">'
+                + escapeHtml(statusWord('applecare.admin.assertions_help', 'Env names and JWT expiry dates only — tokens are not shown.'))
+                + '</p>';
+            statusRows += '<table class="table table-striped table-condensed"><thead><tr>';
+            statusRows += '<th>' + escapeHtml(statusWord('applecare.admin.assertion_name', 'Name')) + '</th>';
+            statusRows += '<th>' + escapeHtml(statusWord('applecare.admin.assertion_issued', 'Issued')) + '</th>';
+            statusRows += '<th>' + escapeHtml(statusWord('applecare.admin.assertion_expires', 'Expires')) + '</th>';
+            statusRows += '<th>' + escapeHtml(statusWord('applecare.admin.assertion_status', 'Status')) + '</th>';
+            statusRows += '</tr></thead><tbody>';
+            data.client_assertions.forEach(function(row) {
+                var labelClass = 'label-default';
+                var labelText = statusWord('applecare.admin.assertion_invalid', 'Invalid');
+                var daysText = '';
+                if (row.status === 'ok') {
+                    labelClass = 'label-success';
+                    labelText = statusWord('applecare.admin.assertion_ok', 'OK');
+                    daysText = ' (' + escapeHtml(row.days_remaining) + 'd)';
+                } else if (row.status === 'soon') {
+                    labelClass = 'label-warning';
+                    labelText = statusWord('applecare.admin.assertion_soon', 'Renew soon');
+                    daysText = ' (' + escapeHtml(row.days_remaining) + 'd)';
+                } else if (row.status === 'expired') {
+                    labelClass = 'label-danger';
+                    labelText = statusWord('applecare.admin.assertion_expired', 'Expired');
+                    daysText = ' (' + escapeHtml(row.days_remaining) + 'd)';
+                }
+                statusRows += '<tr>';
+                statusRows += '<td><code>' + escapeHtml(row.name) + '</code></td>';
+                statusRows += '<td>' + escapeHtml(row.iat || '—') + '</td>';
+                statusRows += '<td>' + escapeHtml(row.exp || '—') + '</td>';
+                statusRows += '<td><span class="label ' + labelClass + '">' + escapeHtml(labelText) + '</span>' + daysText + '</td>';
+                statusRows += '</tr>';
+            });
+            statusRows += '</tbody></table>';
+        }
+
         $('#AppleCare-System-Status').html(statusRows);
     }
 

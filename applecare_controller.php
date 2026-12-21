@@ -832,6 +832,56 @@ class Applecare_controller extends Module_controller
     }
 
     /**
+     * Admin-only: AxM assertions that are expired or within 30 days of exp.
+     * Returns names and dates only — never the JWT.
+     *
+     * @return void
+     */
+    public function assertions_expiring()
+    {
+        if (! $this->authorized('global')) {
+            return $this->jsonError('Not authorized - admin access required', 403);
+        }
+
+        $rows = $this->clientAssertionExpirySummaries($_ENV ?? []);
+        $attention = [];
+        foreach ($rows as $row) {
+            if (! in_array($row['status'], ['soon', 'expired'], true)) {
+                continue;
+            }
+            $attention[] = $row;
+        }
+
+        $names = [];
+        $minDays = null;
+        $soonCount = 0;
+        $expiredCount = 0;
+        foreach ($attention as $row) {
+            $names[] = $row['name'];
+            if ($row['status'] === 'expired') {
+                $expiredCount++;
+            } elseif ($row['status'] === 'soon') {
+                $soonCount++;
+            }
+            if ($row['days_remaining'] !== null) {
+                if ($minDays === null || $row['days_remaining'] < $minDays) {
+                    $minDays = (int) $row['days_remaining'];
+                }
+            }
+        }
+
+        jsonView([
+            'count' => count($attention),
+            'soon_count' => $soonCount,
+            'expired_count' => $expiredCount,
+            'names' => $names,
+            'min_days_remaining' => $minDays,
+            'has_expired' => $expiredCount > 0,
+            'assertions' => $attention,
+        ]);
+    }
+
+    /**
      * Get admin status data for configuration display
      * Similar to jamf_admin.php's get_admin_data
      *
@@ -845,44 +895,46 @@ class Applecare_controller extends Module_controller
 
         // Get actual PHP max_execution_time (0 means unlimited)
         $max_execution_time = (int)ini_get('max_execution_time');
-        
+
+        // Admin JSON: never return raw API host or JWTs (mask URL; Yes/No for assertion).
+        $default_api_url = getenv('APPLECARE_API_URL') ?: '';
         $data = [
             'api_url_configured' => false,
             'client_assertion_configured' => false,
             'rate_limit' => 25,
-            'default_api_url' => getenv('APPLECARE_API_URL') ?: '',
+            'default_api_url' => $this->maskApiUrlHost($default_api_url),
             'default_client_assertion' => getenv('APPLECARE_CLIENT_ASSERTION') ? 'Yes' : 'No',
             'default_rate_limit' => '25',
             'max_execution_time' => $max_execution_time,
         ];
-        
+
         // Check if default config is set
-        $default_api_url = getenv('APPLECARE_API_URL');
         $default_client_assertion = getenv('APPLECARE_CLIENT_ASSERTION');
-        
-        if (!empty($default_api_url)) {
+
+        if ($default_api_url !== '') {
             $data['api_url_configured'] = true;
         }
         if (!empty($default_client_assertion)) {
             $data['client_assertion_configured'] = true;
         }
-        
-        // Also check for org-specific configs (multi-org support)
-        // Check $_ENV and $_SERVER for keys matching *_APPLECARE_API_URL pattern
-        $all_env = array_merge($_ENV ?? [], $_SERVER ?? []);
-        foreach ($all_env as $key => $value) {
-            if (is_string($key) && !empty($value)) {
-                // Check for org-specific API URL (e.g., ORG1_APPLECARE_API_URL)
-                if (preg_match('/^[A-Z0-9]+_APPLECARE_API_URL$/', $key) && !$data['api_url_configured']) {
-                    $data['api_url_configured'] = true;
-                }
-                // Check for org-specific Client Assertion (e.g., ORG1_APPLECARE_CLIENT_ASSERTION)
-                if (preg_match('/^[A-Z0-9]+_APPLECARE_CLIENT_ASSERTION$/', $key) && !$data['client_assertion_configured']) {
-                    $data['client_assertion_configured'] = true;
-                }
+
+        // Org env keys: $_ENV only (avoid $_SERVER / request-header noise).
+        $env_only = $_ENV ?? [];
+        $org_env_re = '/^([A-Z0-9]+(?:_[A-Z0-9]+)*)_APPLECARE_(API_URL|CLIENT_ASSERTION|RATE_LIMIT)$/';
+        foreach ($env_only as $key => $value) {
+            if (! is_string($key) || ! is_string($value) || $value === '') {
+                continue;
+            }
+            if (! preg_match($org_env_re, $key, $m)) {
+                continue;
+            }
+            if ($m[2] === 'API_URL') {
+                $data['api_url_configured'] = true;
+            } elseif ($m[2] === 'CLIENT_ASSERTION') {
+                $data['client_assertion_configured'] = true;
             }
         }
-        
+
         // Get rate limit (check default first, then look for any org-specific).
         // 25 per minute is the maximum and the default. A lower setting is kept.
         $this->helper();
@@ -890,16 +942,21 @@ class Applecare_controller extends Module_controller
         if (!empty($rate_limit)) {
             $data['rate_limit'] = \munkireport\module\applecare\Applecare_helper::capRequestsPerMinute($rate_limit);
         } else {
-            // Check for org-specific rate limits
-            foreach ($all_env as $key => $value) {
-                if (is_string($key) && preg_match('/^[A-Z0-9]+_APPLECARE_RATE_LIMIT$/', $key) && !empty($value)) {
+            foreach ($env_only as $key => $value) {
+                if (! is_string($key) || ! is_string($value) || $value === '') {
+                    continue;
+                }
+                if (preg_match('/^[A-Z0-9]+(?:_[A-Z0-9]+)*_APPLECARE_RATE_LIMIT$/', $key)) {
                     $data['rate_limit'] = \munkireport\module\applecare\Applecare_helper::capRequestsPerMinute($value);
-                    break; // Use first found
+                    break;
                 }
             }
         }
         $data['default_rate_limit'] = (string)$data['rate_limit'];
-        
+
+        // Org/default assertion names + JWT exp only (never the token).
+        $data['client_assertions'] = $this->clientAssertionExpirySummaries($env_only);
+
         // Check reseller config file status
         $config_path = $this->normalizePath(APP_ROOT . '/local/module_configs/applecare_resellers.yml');
         $data['reseller_config'] = [
@@ -910,7 +967,7 @@ class Applecare_controller extends Module_controller
             'entry_count' => 0,
             'error' => null
         ];
-        
+
         if ($data['reseller_config']['exists'] && $data['reseller_config']['readable']) {
             try {
                 $config = Yaml::parseFile($config_path);
@@ -928,8 +985,122 @@ class Applecare_controller extends Module_controller
         } elseif (!$data['reseller_config']['readable']) {
             $data['reseller_config']['error'] = 'Config file is not readable (check permissions)';
         }
-        
+
         jsonView($data);
+    }
+
+    /**
+     * Summarize configured AxM client assertions for the admin UI.
+     * Returns name + iat/exp dates only — never the JWT string.
+     *
+     * @param array $env_only Prefer $_ENV only (not $_SERVER).
+     * @return array
+     */
+    private function clientAssertionExpirySummaries(array $env_only)
+    {
+        $candidates = [];
+        $default = getenv('APPLECARE_CLIENT_ASSERTION');
+        if (is_string($default) && $default !== '') {
+            $candidates['default'] = $default;
+        }
+
+        foreach ($env_only as $key => $value) {
+            if (! is_string($key) || ! is_string($value) || $value === '') {
+                continue;
+            }
+            if ($key === 'APPLECARE_CLIENT_ASSERTION') {
+                $candidates['default'] = $value;
+                continue;
+            }
+            // Allow multi-segment prefixes (e.g. FOO_BAR_APPLECARE_CLIENT_ASSERTION).
+            if (preg_match('/^([A-Z0-9]+(?:_[A-Z0-9]+)*)_APPLECARE_CLIENT_ASSERTION$/', $key, $m)) {
+                $candidates[$m[1]] = $value;
+            }
+        }
+
+        $rows = [];
+        foreach ($candidates as $name => $jwt) {
+            $rows[] = $this->decodeAssertionExpiryMeta((string) $name, (string) $jwt);
+        }
+
+        usort($rows, function ($a, $b) {
+            return strcasecmp($a['name'], $b['name']);
+        });
+
+        return $rows;
+    }
+
+    /**
+     * Mask host in API URL for admin JSON (same idea as the admin UI).
+     *
+     * @param string $url
+     * @return string
+     */
+    private function maskApiUrlHost($url)
+    {
+        $url = trim((string) $url);
+        if ($url === '') {
+            return '';
+        }
+        return preg_replace('#^(https?://)([^/]+)(/.*)?$#i', '$1***$3', $url) ?: '***';
+    }
+
+    /**
+     * Decode JWT payload claims for display. Does not verify the signature
+     * (expiry is an unencrypted claim); does not return the token.
+     *
+     * @param string $name
+     * @param string $jwt
+     * @return array
+     */
+    private function decodeAssertionExpiryMeta($name, $jwt)
+    {
+        $out = [
+            'name' => $name,
+            'iat' => null,
+            'exp' => null,
+            'days_remaining' => null,
+            'status' => 'invalid',
+        ];
+
+        $jwt = trim(preg_replace('/\s+/', '', (string) $jwt), "\"'");
+        $parts = explode('.', $jwt);
+        if (count($parts) < 2) {
+            return $out;
+        }
+
+        $payload = strtr($parts[1], '-_', '+/');
+        $pad = strlen($payload) % 4;
+        if ($pad > 0) {
+            $payload .= str_repeat('=', 4 - $pad);
+        }
+        $json = base64_decode($payload, true);
+        if ($json === false) {
+            return $out;
+        }
+        $claims = json_decode($json, true);
+        if (! is_array($claims) || ! isset($claims['exp']) || ! is_numeric($claims['exp'])) {
+            return $out;
+        }
+
+        $exp = (int) $claims['exp'];
+        if ($exp <= 0) {
+            return $out;
+        }
+        $iat = (isset($claims['iat']) && is_numeric($claims['iat'])) ? (int) $claims['iat'] : null;
+        $days = (int) floor(($exp - time()) / 86400);
+        $out['exp'] = gmdate('Y-m-d', $exp);
+        $out['iat'] = ($iat !== null && $iat > 0) ? gmdate('Y-m-d', $iat) : null;
+        $out['days_remaining'] = $days;
+        if ($days < 0) {
+            $out['status'] = 'expired';
+        } elseif ($days <= 30) {
+            $out['status'] = 'soon';
+        } else {
+            $out['status'] = 'ok';
+        }
+
+        return $out;
     }
 
     /**
