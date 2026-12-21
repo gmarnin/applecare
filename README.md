@@ -15,13 +15,24 @@ This module requires Apple Business Manager or Apple School Manager API (AxM) cr
 
 ### Configuration
 
-Add your AxM credentials to the `.env` file. Use [Bart Reardon's create_client_assertion.sh](https://github.com/bartreardon/macscripts/blob/master/AxM/create_client_assertion.sh) to generate the `APPLECARE_CLIENT_ASSERTION` string (not shipped in this module). Each JWT is valid for **180 days** — re-create before `exp`. The AppleCare admin page lists configured assertion names and expiry dates (not the JWT). You can also check dates from a host that has `.env`:
+Add your Apple Business Manager or Apple School Manager (AxM) credentials to `.env`.
+
+Use [Bart Reardon's create_client_assertion.sh](https://github.com/bartreardon/macscripts/blob/master/AxM/create_client_assertion.sh) to generate a **client assertion** (signed JWT). That script is not shipped in this module. Set `APPLECARE_CLIENT_ASSERTION` in `.env` to the generated string.
+
+- **Client assertion:** Valid for up to **180 days** from creation. Generate a new assertion and replace the value in `.env` before it expires (`exp`).
+- **Access token:** Valid for about an hour. The module obtains this automatically when syncing.
+
+To check expiry dates, go to **Admin → Update AppleCare data**. The page shows only the configured assertion variable names and expiry dates, never the JWT itself.
+
+Alternatively, run this on the host containing `.env`:
 
 ```bash
 grep APPLECARE_CLIENT_ASSERTION= .env | python3 decode_client_assertion_exp.py --env
 ```
 
-Prefer `--env` or a file path so the JWT is not visible in process listings. For more details, read [Using the new API for Apple Business/School Manager](https://bartreardon.github.io/2025/06/11/using-the-new-api-for-apple-business-school-manager.html).
+Prefer `--env` or a file path to keep the JWT out of process listings.
+
+For more details, see [Using the new API for Apple Business/School Manager](https://bartreardon.github.io/2025/06/11/using-the-new-api-for-apple-business-school-manager.html).
 
 **Single Organization:**
 
